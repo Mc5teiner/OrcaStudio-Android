@@ -18,7 +18,7 @@ val orcaCommit: String = providers.exec {
     isIgnoreExitValue = true
 }.standardOutput.asText.get().trim().ifEmpty { "unknown" }
 val sourceUrl: String = providers.gradleProperty("orca.sourceUrl")
-    .getOrElse("https://github.com/BaIanced/OrcaStudio-Android")
+    .getOrElse("https://github.com/Mc5teiner/OrcaStudio-Android")
 
 // Release signing: android/key.properties (storeFile, storePassword, keyAlias, keyPassword), never
 // committed. Without it, release builds are signed with the debug key.
@@ -37,7 +37,7 @@ android {
 
     defaultConfig {
         // Own id so this build installs next to (and never collides with) cl1x's signed Orca-Android.
-        applicationId = "io.github.baianced.orcastudio_android"
+        applicationId = "nrw.steiner.orcastudio"
         minSdk = 29
         targetSdk = 36
         // Updates need a rising code: CI uses the run number, local builds keep 3.
@@ -52,6 +52,8 @@ android {
         // Commit the CI build was made from, so "Source code" opens that exact tree. The android-v<ver> release tag
         // only exists for main builds; local builds (no GITHUB_SHA) open the repository instead.
         buildConfigField("String", "SOURCE_COMMIT", "\"${providers.environmentVariable("GITHUB_SHA").getOrElse("")}\"")
+        // Build time, so the app can tell when an upstream release is newer than itself (notify-only update hint).
+        buildConfigField("long", "BUILD_TIME_MS", "${System.currentTimeMillis()}L")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

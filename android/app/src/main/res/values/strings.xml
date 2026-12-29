@@ -911,6 +911,7 @@
     <string name="reload">Reload</string>
     <string name="home">Home</string>
     <string name="models_downloading">Downloading %1$s…</string>
+    <string name="models_a1_mini_only">A1 mini only</string>
     <string name="models_infinite_scroll">Infinite scroll</string>
     <string name="adblock_toggle">Block ads</string>
     <string name="adblock_pick">Block an element</string>
@@ -1567,6 +1568,11 @@
     <string name="feature_level_dialog_hint">You can change this later in More &gt; Tools to show.</string>
     <string name="feature_level_continue">Continue</string>
     <string name="update_title">Updates</string>
+    <string name="upstream_update_available">New version of the original app available (%1$s). Tap to view; ask Claude to rebuild.</string>
+    <string name="upstream_update_notes_title">Original app %1$s</string>
+    <string name="upstream_update_no_notes">No changelog provided for this release.</string>
+    <string name="upstream_open_page">Open page</string>
+    <string name="upstream_close">Close</string>
     <string name="update_current">Current version: %1$s</string>
     <string name="update_check_now">Check now</string>
     <string name="update_auto_check">Check for updates on launch</string>

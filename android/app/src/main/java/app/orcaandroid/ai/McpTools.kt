@@ -331,12 +331,6 @@ class McpTools(private val store: Store, private val scad: ScadController, priva
             "the GL thread) and the app's memory. Move the camera first to measure drawing under load; an idle view " +
             "still draws every frame. The first call also turns on per-pass GPU timers; later calls add GPU ms per pass for the " +
             "frames since the call before.", obj()) { perf() },
-        Tool("models_human_check", "Web: if the Models tab's page shows Cloudflare's \"Verify you are human\" check, taps " +
-            "its box and waits (up to 25 s) for the page to go on. Replies with the outcome and the page it ends on. Needs " +
-            "the Models tab on screen.", obj()) {
-            app.orcaandroid.ui.models.ModelBrowser.active?.get()?.humanCheck()
-                ?: throw ToolError("The Models browser isn't open yet: open the Models tab in the app")
-        },
     ) + presetTools.tools + GestureTool.tools() // debug builds only: src/debug adds debug_gesture, src/release is empty
 
     fun list(): JSONArray = JSONArray().apply {

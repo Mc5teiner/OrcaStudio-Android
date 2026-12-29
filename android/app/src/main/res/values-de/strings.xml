@@ -468,6 +468,12 @@
     <string name="reload">Neu laden</string>
     <string name="home">Startseite</string>
     <string name="models_downloading">%1$s wird heruntergeladen…</string>
+    <string name="models_a1_mini_only">Nur A1 mini</string>
+    <string name="upstream_update_available">Neue Version der Original-App verfügbar (%1$s). Tippen zum Ansehen, dann Claude zum Neubauen bitten.</string>
+    <string name="upstream_update_notes_title">Original-App %1$s</string>
+    <string name="upstream_update_no_notes">Für diese Version gibt es keinen Changelog.</string>
+    <string name="upstream_open_page">Seite öffnen</string>
+    <string name="upstream_close">Schließen</string>
     <string name="models_infinite_scroll">Endlos scrollen</string>
     <string name="adblock_toggle">Werbung blockieren</string>
     <string name="adblock_pick">Element blockieren</string>

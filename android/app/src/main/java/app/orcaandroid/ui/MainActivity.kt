@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
                     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
                         android.content.res.Configuration.ORIENTATION_LANDSCAPE
                     Box(if (landscape || state.chrome.fullscreenPortrait) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))
-                        else Modifier.safeDrawingPadding()) { AppScaffold(state, vm, messageBar, fileDragOver); app.orcaandroid.ui.settings.UpdateLaunchCard { vm.setScreen(Screen.MORE) } }
+                        else Modifier.safeDrawingPadding()) { AppScaffold(state, vm, messageBar, fileDragOver); app.orcaandroid.ui.settings.UpstreamUpdateCard() }
                 }
             }
         } }) }
@@ -132,11 +132,6 @@ class MainActivity : ComponentActivity() {
         boostRefresh()
         if (DebugNotes.onMotion(this, ev, ::noteSnapshot)) return true
         return super.dispatchGenericMotionEvent(ev)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        app.orcaandroid.update.UpdateManager.get(this).onAppResumed()
     }
 
     /** Android may end the process any time after this; keep the state for the next start. */

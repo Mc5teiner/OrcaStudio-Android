@@ -92,12 +92,9 @@ import app.orcaandroid.net.PrinterModel
 import app.orcaandroid.ui.AppViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import app.orcaandroid.ui.prepare.Tip
 
@@ -154,6 +151,9 @@ class ModelBrowser(private val context: Context, private val vm: AppViewModel, d
         private set
     /** Listing pages with page numbers (Thingiverse, Printables) load the next page as you scroll. */
     var infiniteScroll by mutableStateOf(prefs.getBoolean(PREF_INFINITE_SCROLL, true))
+        private set
+    /** MakerWorld's lists show only models with a print profile for the A1 mini; on until switched off. */
+    var a1MiniOnly by mutableStateOf(prefs.getBoolean(PREF_A1_MINI_ONLY, true))
         private set
     /** MakerWorld's printer chip for the current printer preset ("A1", "X1 Carbon", ...), or null when unknown. */
     private fun chipLabel(): String? {
@@ -218,7 +218,7 @@ class ModelBrowser(private val context: Context, private val vm: AppViewModel, d
         var still = false
         setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> still = !autoTap
+                android.view.MotionEvent.ACTION_DOWN -> still = true
                 android.view.MotionEvent.ACTION_MOVE -> if (Math.hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > slop) still = false
                 android.view.MotionEvent.ACTION_POINTER_DOWN, android.view.MotionEvent.ACTION_CANCEL -> still = false
                 android.view.MotionEvent.ACTION_UP -> if (still) gate.tapped(page.origin)
@@ -285,6 +285,7 @@ class ModelBrowser(private val context: Context, private val vm: AppViewModel, d
                 // MakerWorld's home cards only add ?modelid=<id> to the address, for a model pop-up
                 // that never shows here. Open the model page instead, as the desktop does
                 // (WebViewPanel::get_model_mall_detail_url: <host><lang>/models/<id>).
+                if (filterList(view, url)) return
                 val u = url?.let(Uri::parse) ?: return
                 val id = u.getQueryParameter("modelid")?.takeIf { it.all(Char::isDigit) } ?: return
                 if (site != ModelSite.MAKERWORLD || u.host?.endsWith("makerworld.com") != true) return
@@ -404,6 +405,22 @@ class ModelBrowser(private val context: Context, private val vm: AppViewModel, d
         web.reload()
     }
 
+    /** Puts the A1 mini filter into the address of a MakerWorld list that has no printer filter yet; true when the page is replaced. */
+    private fun filterList(view: WebView, url: String?): Boolean {
+        if (!a1MiniOnly || site != ModelSite.MAKERWORLD) return false
+        val filtered = url?.let(MakerWorldFilter::add) ?: return false
+        view.evaluateJavascript("location.replace(${JSONObject.quote(filtered)})", null)
+        return true
+    }
+
+    /** The A1 mini filter on / off; an open list reloads with or without it. */
+    fun toggleA1MiniOnly() {
+        a1MiniOnly = !a1MiniOnly
+        prefs.edit().putBoolean(PREF_A1_MINI_ONLY, a1MiniOnly).apply()
+        val url = web.url ?: return
+        (if (a1MiniOnly) MakerWorldFilter.add(url) else MakerWorldFilter.remove(url))?.let(web::loadUrl)
+    }
+
     fun toggleInfiniteScroll() {
         infiniteScroll = !infiniteScroll
         prefs.edit().putBoolean(PREF_INFINITE_SCROLL, infiniteScroll).apply()
@@ -454,8 +471,6 @@ class ModelBrowser(private val context: Context, private val vm: AppViewModel, d
     /** The document in the main frame; replaced whenever another one starts. */
     private val page: PageKey get() = channel.page
     private val gate = DownloadGate(android.os.SystemClock::elapsedRealtime)
-    /** The app's own tap on a human check is under way: it is not the user's. */
-    private var autoTap = false
 
     /** A download the page started without a recent tap, waiting for the user's answer. */
     class PendingDownload(val site: String, val name: String, val start: () -> Unit)
@@ -584,57 +599,6 @@ class ModelBrowser(private val context: Context, private val vm: AppViewModel, d
 
     init { active = java.lang.ref.WeakReference(this) }
 
-    /**
-     * MCP `models_human_check`: when the page shows Cloudflare's "Verify you are human" box, taps it like a finger
-     * (once it has had time to turn from a spinner into a box; again if the check stays) and waits for the page to
-     * go on. The user's standing OK covers these taps (2026-10-16).
-     */
-    suspend fun humanCheck(): String = withContext(Dispatchers.Main) {
-        check(web.isShown) { "The Models tab isn't on screen: open it in the app" }
-        var taps = 0
-        var seen = 0
-        var lastTap = 0
-        for (second in 0 until 25) {
-            val s = probeCheck()
-            val page = "\"${s?.optString("t").orEmpty()}\" (${Uri.parse(web.url.orEmpty()).let { it.host + it.path }})"
-            if (s == null || !s.optBoolean("check")) {
-                return@withContext if (taps > 0) "Passed after $taps tap(s), ${second}s: now on $page" else "No human check on $page"
-            }
-            val box = s.optJSONArray("box")
-            if (box != null) seen++
-            if (box != null && seen >= 2 && taps < 3 && (taps == 0 || second - lastTap >= 6)) {
-                // The checkbox sits 21 CSS px in from the widget's left edge, half way down its 65 px.
-                val k = web.width / s.optDouble("w", 1.0)
-                tapAt(((box.optDouble(0) + 21) * k).toFloat(), ((box.optDouble(1) + 32) * k).toFloat())
-                taps++
-                lastTap = second
-            }
-            delay(1000)
-        }
-        if (taps > 0) "Tapped $taps time(s); still on the check after 25 s" else "The check's box did not show within 25 s"
-    }
-
-    private suspend fun probeCheck(): JSONObject? {
-        val done = CompletableDeferred<String?>()
-        web.evaluateJavascript(HUMAN_CHECK_JS) { done.complete(it) }
-        val raw = withTimeoutOrNull(3_000) { done.await() } ?: return null
-        return runCatching { JSONObject(org.json.JSONTokener(raw).nextValue() as String) }.getOrNull()
-    }
-
-    private suspend fun tapAt(x: Float, y: Float) {
-        val t = android.os.SystemClock.uptimeMillis()
-        fun send(action: Int) = android.view.MotionEvent.obtain(t, android.os.SystemClock.uptimeMillis(), action, x, y, 0).run {
-            source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-            web.dispatchTouchEvent(this)
-            recycle()
-        }
-        autoTap = true
-        send(android.view.MotionEvent.ACTION_DOWN)
-        autoTap = false
-        delay(90)
-        send(android.view.MotionEvent.ACTION_UP)
-    }
-
     companion object {
         /** The live browser, for the MCP tools (null until the Models tab first opens). */
         var active: java.lang.ref.WeakReference<ModelBrowser>? = null
@@ -661,6 +625,12 @@ fun ModelsScreen(browser: ModelBrowser) {
             }
         })
         SiteTabs(browser)
+        if (browser.site == ModelSite.MAKERWORLD) {
+            FilterChip(selected = browser.a1MiniOnly, onClick = browser::toggleA1MiniOnly,
+                label = { Text(stringResource(R.string.models_a1_mini_only)) },
+                trailingIcon = if (browser.a1MiniOnly) ({ Icon(Icons.Default.Close, null, Modifier.size(18.dp)) }) else null,
+                modifier = Modifier.padding(horizontal = 12.dp))
+        }
         if (browser.picking || browser.picked != null) PickerBar(browser)
         if (browser.progress < 100) LinearProgressIndicator(progress = { browser.progress / 100f }, modifier = Modifier.fillMaxWidth())
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -812,6 +782,7 @@ private fun PickerBar(browser: ModelBrowser) {
 private const val TAG = "Models"
 private const val WEB_DEBUG_TAG = "OrcaWeb"
 private const val PREF_INFINITE_SCROLL = "models_infinite_scroll"
+private const val PREF_A1_MINI_ONLY = "models_a1_mini_only"
 private const val PREF_CUSTOM_SITES = "models_custom_sites"
 
 /**
@@ -946,23 +917,6 @@ private const val BRIDGE_JS = """
  * page's pager is hidden meanwhile), or a "Load more" button is pressed. Back from a model loads
  * the same pages again and returns to the same spot. MakerWorld already loads more by itself.
  */
-/**
- * Finds Cloudflare's human check: its iframe or `.cf-turnstile` on a normal page, or on the full-page check ("Just a
- * moment...", Ray ID footer) the empty host element of its closed shadow root. Returns JSON: title `t`, CSS viewport
- * width `w`, `check` (a check is up), `box` [left, top, width, height] in CSS px or null while it isn't drawn yet.
- */
-private const val HUMAN_CHECK_JS = """(function(){
-  function vis(e){ var r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? r : null; }
-  function all(s){ return [].slice.call(document.querySelectorAll(s)); }
-  var f = all('iframe').filter(function(e){ return /challenges\.cloudflare\.com/.test(e.src) && vis(e); })[0]
-    || all('.cf-turnstile').filter(vis)[0];
-  var page = /^Just a moment/.test(document.title) || !!document.querySelector('.ray-id');
-  if (!f && page) f = all('body div').filter(function(e){ var r = vis(e);
-    return r && !e.children.length && !e.textContent.trim() && r.width >= 280 && r.height >= 50 && r.height <= 120; }).pop();
-  var r = f && vis(f);
-  return JSON.stringify({ t: document.title, w: innerWidth, check: page || !!f, box: r ? [r.left, r.top, r.width, r.height] : null });
-})()"""
-
 private const val PRINTER_JS = """(function(){
   // MakerWorld model pages show a "Print Files" chip row (All, A1 mini, ...) that resets to All on every
   // load: click the chip for the current printer once per model page.

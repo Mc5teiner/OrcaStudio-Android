@@ -9,6 +9,7 @@ name: Android OpenSCAD core
 on:
   workflow_dispatch:
   # Dispatch needs the file on the default branch; until then, pushes to work branches build it.
+  # Mikes Fork: Claude kann dort nicht per Dispatch starten, ein Push auf diese Datei baut den Core.
   push:
     branches: ["claude/**"]
     paths:

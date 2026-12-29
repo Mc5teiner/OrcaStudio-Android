@@ -276,7 +276,7 @@ jobs:
           if [ ! -f "$out/lib/libopenscad.so" ]; then
             # An APK without it can't add or show any builder shape (r565 on main shipped that way, 2026-11-15),
             # so this fails the build unless the dispatch asks for it explicitly.
-            if [ "${{ inputs.allow_no_openscad || github.ref == 'refs/heads/claude/a1mini' }}" = "true" ]; then
+            if [ "${{ inputs.allow_no_openscad || 'false' }}" = "true" ]; then
               echo "::warning::No OpenSCAD core for ${{ steps.scadkey.outputs.key }}; the APK ships without it (allow_no_openscad)."
               exit 0
             fi

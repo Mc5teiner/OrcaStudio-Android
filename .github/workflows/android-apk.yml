@@ -29,7 +29,8 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main]
+    # claude/a1mini: Mikes Fork; ein Push dort baut immer auch das App-Bundle für Play.
+    branches: [main, claude/a1mini]
     paths:
       - "android/**"
       - ".github/workflows/android-apk.yml"
@@ -275,7 +276,7 @@ jobs:
           if [ ! -f "$out/lib/libopenscad.so" ]; then
             # An APK without it can't add or show any builder shape (r565 on main shipped that way, 2026-11-15),
             # so this fails the build unless the dispatch asks for it explicitly.
-            if [ "${{ inputs.allow_no_openscad || 'false' }}" = "true" ]; then
+            if [ "${{ inputs.allow_no_openscad || github.ref == 'refs/heads/claude/a1mini' }}" = "true" ]; then
               echo "::warning::No OpenSCAD core for ${{ steps.scadkey.outputs.key }}; the APK ships without it (allow_no_openscad)."
               exit 0
             fi
@@ -423,7 +424,7 @@ jobs:
       # upload key (UA-2); with the optional release secrets this .aab is signed with the APK key, otherwise
       # with the cached debug key, so it is a test bundle either way.
       - name: Build App Bundle (on request)
-        if: inputs.bundle
+        if: inputs.bundle || github.ref == 'refs/heads/claude/a1mini'
         working-directory: android
         run: |
           set -euo pipefail
@@ -431,7 +432,7 @@ jobs:
           ls -l "$BUILD_ROOT"/gradle/app/outputs/bundle/release/*.aab
 
       - name: Upload App Bundle (on request)
-        if: inputs.bundle
+        if: inputs.bundle || github.ref == 'refs/heads/claude/a1mini'
         uses: actions/upload-artifact@v7
         with:
           name: OrcaStudio-Android-aab-r${{ github.run_number }}

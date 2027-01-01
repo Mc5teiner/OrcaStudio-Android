@@ -1,4 +1,4 @@
-# Handoff: OrcaStudio-Android + OrcaStudio aarch64 Flatpak (hot file, 2026-12-29)
+# Handoff: OrcaStudio-Android + OrcaStudio aarch64 Flatpak (hot file, 2026-12-30)
 
 Read this first. Don't use any title for the user ("Supreme Master" was a joke; never use it).
 - `HANDOFF-REFERENCE.md`: devices, tools, build commands, recipes. **Read its device section before driving a device.**
@@ -13,7 +13,7 @@ Read this first. Don't use any title for the user ("Supreme Master" was a joke; 
 ## State
 - One repo: OrcaStudio-Android (code + these docs, `docs/handoff/`), branch `claude/handoff-continuation-rseql3`. Autonomy (user, 2026-10-11): decide branches and next steps
   yourself; **main merges / releases need the user**. Offer a merge once verified.
-- Android main = PR #111 (f4642b26, 2026-12-28 = r704's code; list: archive "2026-12-28 Merge"). Engine: OrcaSlicer main of 2026-12-23. Left: backlog "Blitz 17/18 leftovers", "Blitz 19 leftovers", "Blitz 24". A push to main also publishes a prerelease. User-untested in main: `SIGNOFF-CHECKLIST.md`.
+- Android main = PR #119 (73da7991, 2026-12-30, prerelease r739, patches up to 0020; nothing waits for a merge; archive "2026-12-30 Merge"). Engine: OrcaSlicer main of 2026-12-23. Left: backlog "Blitz 17/18 leftovers", "Blitz 19 leftovers", "Blitz 24". A push to main also publishes a prerelease. User-untested in main: `SIGNOFF-CHECKLIST.md`.
 - Signing secrets: `release` environment (main + `claude/*` only).
 - Installs: all adb devices (skip .23); **SHIELD = parallel test device (user 2026-12-15; they don't use its build)**. Phone/Chromebook reconnect: memory devices. GL shots on the phone VD.
 - **src-orca stays unmodified: native changes ship as `android/patches/src-orca/*.patch`, applied by a CI step (Patch OrcaSlicer); no local native build.**
@@ -21,30 +21,25 @@ Read this first. Don't use any title for the user ("Supreme Master" was a joke; 
 - **User 2026-10-29: no tests on the user's screen; all tests on a hidden virtual display** (`orca-vd.sh`, memory devices).
 - **WSA is shut down: avoid it, never start it (user 2026-12-25).** Test on the phone's hidden display (only while its screen is off), else SHIELD (MCP and keys); say what stays untested. Note = S Pen tests only (locks; user says when awake); Quest = pseudo pen. Reference "Note".
 - Devices: phone/Chromebook/Quest are `ip:port` serials: use `target.sh phone|chromebook` (reference "Phone").
-  **USB serial = SHIELD TV** (rooted; test device, TV screen = ask-first, VD target untested). No printer tests (user away).
+  **USB serial = SHIELD TV** (rooted; test device, TV screen = ask-first, VD target untested). Printer tests: ask first each time (one cube was OK'd 2026-12-31, done).
 - **Cheapest per finished step, quality kept** (memory cheapest-per-finished-step): mcpao.sh for app state, adb for installs/taps, `phone-ui.py layout` for UI, cropped shots only for GL looks.
 - Session backups + test files: reference "Session backups". Never write the LAN access code anywhere.
 ## Next task
-- **Work branch `claude/handoff-continuation-rseql3`** = main + docs. Open from blitz 25: backlog "Blitz 25 leftovers".
+- Phone and SHIELD have r741 (2026-12-31); all of it passed there except b7fe5299 (speed note, needs a real print). Sends (save / slice end during a send) and the bed view after a printer switch passed too. Data restored. Merge to main offered, no answer yet. Archive 2026-12-31.
+- **User 2026-12-31: autocompact is at 120k again; ignore the hook's `/clear` cue**, keep working, write results here as they happen (replace lines, don't add).
 - Roadmap: `D:/build/b21/ROADMAP.md` (keep it out of the repo; section 3 = questions for the user).
-- SHIELD hidden display (`TARGET=shield orca-vd.sh`, only while the TV sleeps) ignores taps, keys work; r704 tested, all passed (G-code same as r702). Phone has r679 (tested). `orca-vd.sh start` can light the phone's main screen for ~10 s.
-- Blitz 8 updater: `PLAN-BLITZ-8.md` Run log. Blitz 12-13 leftovers: byte compare of the FW preview file; PrusaLink camera has no printer here (mock-tested).
-- BX (branch b13-BX 5759ce15) goes in only after its look/speed check. Spoolman.kt bug (branch b9-y): see PLAN-BLITZ-13.
-- Research pass 3: `NOTES-next-level-research.md` "Pass 3 candidates".
-- Gotchas: no `git commit -a` while src-orca shows M; stop WSA debug app before release-app MCP (same socket).
+- SHIELD hidden display (`TARGET=shield orca-vd.sh`, only while the TV sleeps) ignores taps, keys work. **Phone hidden display takes taps**: `~/orca-android-tools/phone-r5/t.sh <shot> "x y" ...` (wakes only that display, `vdwake/`); never `keyevent` 224 there, even with `-d` (lights the main screen). `orca-vd.sh start` can light it for ~10 s.
+- Old builds and test G-code are in `D:/build/c-drive-moved/{builds,g}` (moved off C: 2026-12-30). Old CI downloads were deleted 2026-12-30: fetch symbols/mapping again with `gh run download`; delete them after use.
+- Gotcha: no `git commit -a` while src-orca shows M.
 - Pointers: `NOTES-muse.md`, `NOTES-quest-profile.md`, `docs/audit/ANSWERS.md` (read before asking); design deviations pre-approved (say what changed).
-- Duet mailbox: branch duet/mail, docs/handoff/DUET-TASKS.md; check it at session start (command in its Rules).
+- **Duet** (user 2026-12-29: offload to it whenever possible, keep READY tasks with a `Model:` line): mailbox = branch duet/mail, `docs/handoff/DUET-TASKS.md` (rules inside); check it at session start. It sees tasks only in a live watch the user starts or when asked: **say when a task is posted or urgent.** `pull --rebase` first, own lines only. TASK 1-7 and its "Notes for code" DONE; nothing READY. After a cherry-pick: `git commit --amend --no-edit --reset-author` (its commits can carry the real e-mail).
 - Open for the user: `gh variable set RELEASE_CERT_SHA256` (T-006); maybe delete the r580 prerelease; C-12 TLS pinning needs the user at the printer.
-- Large slices and D-pad to Slice / Cancel: passed on SHIELD; leftovers: backlog "Blitz 19" and "Blitz 25 leftovers".
-- **Patch 0017** (less move memory; r706, run 52458956544, on SHIELD): all checks passed, H2D pre-heat G-code included (archive "SHIELD test of r706" and "H2D pre-heat"). **Waiting: the user's OK to merge to main.** 100x100x200 mm finishes, margin thin.
-- More memory: Duet has TASK 1 (patch 0018 = review step b, design for step d; branch duet/mail). When it answers, verify here: CI build, then SHIELD. Step c (mallopt) stays here: first compare Native Heap Pss with Heap Alloc near layer 1100 of 100x100x200 on r706 (`mem.py r706 NAME 1000 500 0.1`).
-- **User 2026-12-28: "use duet for heavy tasks when you can"**: heavy work that needs no device goes to the mailbox as a READY task.
-- GitHub checked 2026-12-27: issues #96, #97, #100 wait for the reporters.
+- GitHub: #96, #97, #100 wait for the reporters (2026-12-27).
 ## User decisions
 - Modeling goal, one plate per import, plate camera, plate switcher lab (keep, don't ask): reference "User decisions".
 
 ## Safety gotchas
-- **Any test print needs the user's OK.** User's AMS lite: A1 yellow, A2 matte black, A3 white, A4 PETG.
+- **Any test print needs the user's OK, and ask which plate is on the printer before slicing** (2026-12-31: a cube was started without asking; SuperTack is on it). User's AMS lite: A1 yellow, A2 matte black, A3 white, A4 PETG.
 - 3D Filament Profiles (3dfilamentprofiles.com) is built in (Models tab site + "Log print"): **never press Subtract** in tests.
 - **User 2026-10-15: all plates/objects on the devices are throwaway tests: move, reassign, delete freely.** Verify the selection before deleting by list position. (Prints still need the user's OK.)
 - **Never `cat missing > target`** (the redirect empties the target first).
@@ -74,4 +69,4 @@ Read this first. Don't use any title for the user ("Supreme Master" was a joke; 
     write code with Edit, never python heredocs (they eat backslashes); python scripts via Write, then run.
 12. **Perf/size (user, 2026-10-31): `docs/PERFORMANCE.md`**: commit names metric before -> after; the CI size report shows the APK delta (no budgets, dropped 2026-11-04).
 
-Next step: review step c on SHIELD, native heap Pss against Alloc on r706 -> OPUS (medium)
+Next step: phone hidden display, screen off (`waitoff.py`): Blitz 10 leftovers, the long prepare (> 10 s) dialog, then a MakerLab export -> OPUS (low)

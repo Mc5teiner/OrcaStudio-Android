@@ -56,9 +56,10 @@ class Engine(private val cacheDir: File) {
     suspend fun deletePreset(type: PresetType, name: String): PrinterSetup =
         parseSetup(call("deletePreset", args("type" to type.id, "name" to name)))
 
-    suspend fun setSelection(print: String, filaments: List<FilamentSlot>, overrides: Map<String, String>) {
+    suspend fun setSelection(print: String, filaments: List<FilamentSlot>, overrides: Map<String, String>): BedShape {
         val fils = filaments.map { f -> mapOf("name" to f.preset, "color" to f.color, "overrides" to f.overrides) }
-        call("setSelection", args("print" to print, "filaments" to fils, "overrides" to overrides))
+        val o = call("setSelection", args("print" to print, "filaments" to fils, "overrides" to overrides))
+        return BedShape(o.outline("bed"), o.outline("bed_exclude"), o.outline("wrapping_exclude"), o.optBoolean("bed_changed"))
     }
 
     /** [objectSettings]: an object / part / range editor's settings, applied over the process (null: the process). */
@@ -223,8 +224,8 @@ class Engine(private val cacheDir: File) {
     /** Several plates as one undo step. */
     suspend fun deletePlates(plates: List<Int>) = parseScene(call("deletePlate", args("plates" to plates)))
     suspend fun setPlateBedType(plate: Int, bedType: String) = parseScene(call("setPlateBedType", args("plate" to plate, "bedType" to bedType)))
-    suspend fun undo() = parseScene(call("undo"))
-    suspend fun redo() = parseScene(call("redo"))
+    suspend fun undo() = parseStep(call("undo"))
+    suspend fun redo() = parseStep(call("redo"))
     suspend fun setUndoLimit(limit: Int) = parseScene(call("setUndoLimit", args("limit" to limit)))
     /**
      * The focus room's plate history (docs/design/FOCUS-ROOM.md section 7). [roomBegin] opens it at the current depth (nothing
@@ -419,18 +420,22 @@ class Engine(private val cacheDir: File) {
         PresetRef(o.getString("name"), o.optString("vendor"), o.optBoolean("system"), o.optString("brand"), o.optString("type"), o.optString("base"), o.optString("color"))
     }
 
+    /** [[x, y], ...] as x0,y0,x1,y1,...; empty when left out. */
+    private fun JSONObject.outline(key: String): FloatArray =
+        optJSONArray(key)?.let { a -> FloatArray(a.length() * 2) { i -> a.getJSONArray(i / 2).getDouble(i % 2).toFloat() } } ?: FloatArray(0)
+
     private fun parseSetup(o: JSONObject): PrinterSetup {
-        val bed = o.getJSONArray("bed")
         return PrinterSetup(
             prints = parseRefs(o.getJSONArray("prints")),
             filaments = parseRefs(o.getJSONArray("filaments")),
-            bed = FloatArray(bed.length() * 2) { i -> bed.getJSONArray(i / 2).getDouble(i % 2).toFloat() },
+            bed = o.outline("bed"),
             maxHeight = o.getDouble("max_height").toFloat(),
             defaultPrint = o.getString("default_print"),
             defaultFilament = o.getString("default_filament"),
             bedTypes = o.optJSONArray("bed_types")?.map { it as String }.orEmpty(),
             defaultBedType = o.optString("default_bed_type"),
-            bedExclude = o.optJSONArray("bed_exclude")?.let { ex -> FloatArray(ex.length() * 2) { i -> ex.getJSONArray(i / 2).getDouble(i % 2).toFloat() } } ?: FloatArray(0),
+            bedExclude = o.outline("bed_exclude"),
+            wrappingExclude = o.outline("wrapping_exclude"),
         )
     }
 
@@ -452,6 +457,10 @@ class Engine(private val cacheDir: File) {
         isCode = o.optBoolean("is_code"),
         pluginType = o.optString("plugin_type"),
     )
+
+    /** The scene of an undo or redo, with [Scene.samePlates]. */
+    private fun parseStep(o: JSONObject): Scene =
+        parseScene(o).copy(samePlates = o.optJSONArray("same_plates")?.map { (it as Number).toInt() }.orEmpty().toSet())
 
     private fun parseScene(o: JSONObject): Scene {
         val size = o.getJSONArray("plate_size").floats()
@@ -542,6 +551,7 @@ class Engine(private val cacheDir: File) {
             filamentUse = o.optJSONArray("filaments")?.map { val f = it as JSONObject; f.optDouble("m").toFloat() to f.optDouble("g").toFloat() }.orEmpty(),
             extrusionCount = o.optJSONObject("counts")?.optInt("extrusions") ?: 0,
             external = external,
+            blockers = o.optJSONArray("blockers")?.map { it as String }.orEmpty(),
         )
     }
 }

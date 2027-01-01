@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 
 #include "RoomUndo.hpp"
+#include "UndoPlates.hpp"
 
 namespace Slic3r {
 class Model;
@@ -45,12 +46,21 @@ struct indexed_triangle_set;
 
 namespace orca {
 
+struct SliceInfo; // SliceInfo.hpp
+
 using json       = nlohmann::json;
 using ProgressFn = std::function<void(int percent, const std::string &text)>;
 
 // Selection id of an instance in the scene and paint meshes: object * stride + instance (exact in
 // a float up to 4096 objects). The app highlights and drags instances by it.
 inline constexpr size_t INSTANCE_ID_STRIDE = 4096;
+
+// What auto-orient takes from the selected process and printer.
+struct OrientFor
+{
+    int overhang_angle = 30; // support threshold angle in degrees; PrintConfig's default
+    int fan_side       = 0;  // the auxiliary fan: -1 left, 1 right, 0 none
+};
 
 struct CutPreview; // a part drawn minus its holes, see OrcaEngine::write_mesh()
 
@@ -199,6 +209,8 @@ public:
     json set_plate_bed_type(int plate, const std::string &bed_type);
 
     // While the focus room is open, Undo stops at its tool floor (scene JSON's can_undo says so).
+    // undo() and redo() add "same_plates": the plates whose parts, meshes, paint, layer heights and brim ears the step left as they
+    // were. What else a plate prints with shows in the scene.
     json undo();
     // Undo steps kept (More > Misc); the oldest are dropped beyond it.
     json set_undo_limit(size_t limit);
@@ -390,8 +402,9 @@ public:
 
     // The presets and overrides used for slicing and the tools above. filaments:
     // [{ "name", "color" (optional, "#RRGGBB"), "overrides": {...} }]; overrides apply to the
-    // process and printer. Validates the preset names.
-    void set_selection(const std::string &print, const json &filaments, const json &overrides);
+    // process and printer. Validates the preset names. Returns bed_json() and "bed_changed": the edits changed the bed,
+    // so the scene has to be read again (objects keep their place relative to the bed centre).
+    json set_selection(const std::string &print, const json &filaments, const json &overrides);
 
     // Slices one plate with the current selection and exports G-code (with thumbnails) to
     // gcode_out. Preview data goes to preview_dir:
@@ -400,11 +413,12 @@ public:
     //   travels.bin     6 floats per travel: x0,y0,z0,x1,y1,z1
     //   markers.bin     4 floats per marker: x,y,z, kind (0 retract, 1 unretract, 2 seam, 3 wipe)
     // all in plate coordinates and G-code order. Returns
-    // { "gcode", "print_time_s", "filament_mm", "filament_g", "cost", "warnings", "origin",
+    // { "gcode", "print_time_s", "filament_mm", "filament_g", "cost", "warnings", "blockers", "origin",
     //   "layers": [{ "z", "extrusion", "travel", "marker", "time" }],
     //   "roles": [{ "role", "time", "filament_m", "filament_g" }], "travel_time",
     //   "ranges": { "speed": [min,max], "fan": ..., "temperature": ..., "volumetric": ..., "width": ..., "height": ... },
     //   "filaments": [{ "m", "g" }] }.
+    // "blockers" are those of the "warnings" found in the finished G-code; such a plate must not be printed.
     json slice(int plate, const std::string &gcode_out, const std::string &preview_dir, const ProgressFn &progress);
 
     // Previews an external G-code file (same outputs as slice(), without G-code export).
@@ -445,10 +459,15 @@ private:
     json select_printer_locked(const std::string &printer);
     json printer_list_locked();
     Slic3r::PresetCollection &collection(const std::string &type);
-    // The printer preset with the edited printable area and height, for the fit check.
-    Slic3r::DynamicPrintConfig bed_config() const;
+    // The selected printer preset with the unsaved edits of its bed (outline, height, keep-outs). Needs a printer.
+    const Slic3r::DynamicPrintConfig &bed_config() const;
+    // Rebuilds m_bed_edit from the selected printer preset and m_sel_overrides.
+    void refresh_bed_edit();
+    // The outlines the app draws: "bed", "bed_exclude", "wrapping_exclude".
+    json bed_json() const;
     // Full config of the current selection (presets + overrides + per-filament overrides).
     Slic3r::DynamicPrintConfig selection_config();
+    OrientFor orient_for();
     /** Flushing volumes between all filaments from their colours (filaments x filaments, row = from). */
     static std::vector<double> auto_flush_matrix(const Slic3r::DynamicPrintConfig &config);
     // The objects of `plate`, moved to plate coordinates, with the plate's custom G-code.
@@ -472,6 +491,9 @@ private:
     json                  calib_start_locked(const std::string &type, const json &params);
     json                  scene_json();
     json                  commit(); // writes the mesh and returns scene_json()
+    std::vector<undoplates::Copies> copies_by_plate() const;
+    // commit() after an undo or redo of the scene [was], whose copies stood on [was_on]: with "same_plates".
+    json                  commit_step(const Slic3r::Model &was, const std::vector<undoplates::Copies> &was_on);
     void                  write_mesh();
     std::array<double, 4> bed_rect() const; // min x, min y, max x, max y of plate 0
     std::array<double, 2> plate_origin(int plate) const;
@@ -609,6 +631,7 @@ private:
     std::string                           m_sel_print;
     json                                  m_sel_filaments = json::array();
     json                                  m_sel_overrides = json::object();
+    std::unique_ptr<Slic3r::DynamicPrintConfig> m_bed_edit; // bed_config() while the bed has unsaved edits
     // Guards m_running_print so cancel() never touches a Print that slice() is destroying.
     std::mutex                            m_cancel_mutex;
     Slic3r::Print                        *m_running_print{nullptr};
@@ -617,13 +640,11 @@ private:
     // Counts cancel() calls. slice() and smooth_blend() read it before they wait for m_mutex, so a Cancel that comes
     // while they wait stops them, and one from before the call does not.
     std::atomic<unsigned>                 m_cancels{0};
-    // What each G-code file was sliced with, for its .gcode.3mf: time, weight, filaments, printer, plate type and
-    // thumbnail (slice_info.config, which printers and Bambu Handy read), and the full config. Filled by slice(); one
-    // file per plate. The selection may have changed since, so the export reads these and not the selection.
-    std::map<std::string, std::pair<std::shared_ptr<Slic3r::PlateData>, std::shared_ptr<const Slic3r::DynamicPrintConfig>>> m_slice_info;
-    // Adds the printer model, thumbnail and the used filaments' type, colour and id to a slice's info.
-    void describe_slice(Slic3r::PlateData &info, const Slic3r::Model &model, Slic3r::DynamicPrintConfig config,
-                        const std::vector<std::array<float, 3>> &colors);
+    // What each G-code file was sliced from and with, for its .gcode.3mf. Filled by slice(); one file per plate. The scene
+    // and the selection may have changed since, so the export reads these and not the current ones.
+    std::map<std::string, std::shared_ptr<SliceInfo>> m_slice_info;
+    // Adds the printer model, the images and the used filaments' type, colour and id to a slice's info.
+    void describe_slice(SliceInfo &info, const std::vector<std::array<float, 3>> &colors);
 };
 
 } // namespace orca

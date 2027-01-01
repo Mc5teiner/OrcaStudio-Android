@@ -52,8 +52,8 @@ android {
         // Commit the CI build was made from, so "Source code" opens that exact tree. The android-v<ver> release tag
         // only exists for main builds; local builds (no GITHUB_SHA) open the repository instead.
         buildConfigField("String", "SOURCE_COMMIT", "\"${providers.environmentVariable("GITHUB_SHA").getOrElse("")}\"")
-        // Build time, so the app can tell when an upstream release is newer than itself (notify-only update hint).
-        buildConfigField("long", "BUILD_TIME_MS", "${System.currentTimeMillis()}L")
+        // The upstream release this fork is based on, for the notify-only update hint; raise it with every merge.
+        buildConfigField("String", "UPSTREAM_TAG", "\"android-v0.2.0-r742\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

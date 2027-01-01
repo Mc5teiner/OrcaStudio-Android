@@ -37,6 +37,9 @@ private fun Scene.printOn(index: Int, tower: Boolean = true): List<Any?>? {
     }
 }
 
+/** The plates no copy of object [obj] is on. */
+internal fun Scene.platesWithout(obj: Int): Set<Int> = plates.indices.toSet() - objects.getOrNull(obj)?.instances.orEmpty().map { it.plate }.toSet()
+
 /**
  * Whether plate [index] was edited between two scenes with as many plates. The place where a hand-placed tower stands also
  * changes with its size and brim, which come from the rest: only another place to put it is an edit.
@@ -58,6 +61,7 @@ private fun Scene.poseOf(issue: FitIssue): List<Any>? = objects.getOrNull(issue.
  * commits whose whole effect the scene shows. Mesh edits, sculpting and paint don't show in it, so nothing else may have
  * happened between the two scenes: every commit counts the mesh version up by one, and changed paint the paint version.
  * New plates come last, so they leave the others alone; with a plate gone, a number may mean another plate.
+ * An undo or redo may take back anything: its scene names the plates it did not touch otherwise ([Scene.samePlates]).
  */
 private fun onlyVisibleChanges(before: Scene, after: Scene, commits: Int): Boolean = commits > 0 && (after === before ||
     after.meshVersion == before.meshVersion + commits && after.paintVersion == before.paintVersion &&
@@ -66,7 +70,8 @@ private fun onlyVisibleChanges(before: Scene, after: Scene, commits: Int): Boole
 
 /**
  * The slicing state for the scene [after] an edit of [before]. A result stays only when [commits] says that the scene shows
- * all the edit did ([onlyVisibleChanges]) and its plate is the same in both. The preview shows a plate that exists. The last
+ * all the edit did ([onlyVisibleChanges]) and its plate is the same in both, for an undo or redo also in what the scene
+ * does not show ([Scene.samePlates]). The preview shows a plate that exists. The last
  * error goes when its plate number may mean another plate: with a plate gone, or one more (an undone delete puts it back in
  * its old place) and other work on that number; also when its plate was edited, as the edit may be the cure. With [shaping]
  * (paint, sculpt or mesh edit in hand) a new mesh or paint version is such an edit too: the scene doesn't tell which plate
@@ -74,7 +79,7 @@ private fun onlyVisibleChanges(before: Scene, after: Scene, commits: Int): Boole
  * size; a move doesn't make it fit.
  */
 internal fun SliceState.forScene(before: Scene, after: Scene, commits: Int = 0, shaping: Boolean = false): SliceState = copy(
-    results = if (results.isNotEmpty() && onlyVisibleChanges(before, after, commits)) results.filterKeys { p -> before.printOn(p).let { it != null && it == after.printOn(p) } }
+    results = if (results.isNotEmpty() && onlyVisibleChanges(before, after, commits)) results.filterKeys { p -> after.samePlates?.contains(p) != false && before.printOn(p).let { it != null && it == after.printOn(p) } }
         else emptyMap(),
     previewPlate = previewPlate.coerceIn(0, (after.plates.size - 1).coerceAtLeast(0)),
     sliceError = sliceError?.takeIf { (p) ->
@@ -287,22 +292,7 @@ class Store(val app: Application, val scope: CoroutineScope) {
         } catch (e: Exception) {
             if (cancelled) return@launch
             android.util.Log.w("OrcaStore", "operation failed", e)
-            val message = e.message ?: e.toString()
-            // System file errors carry content:// URIs, cache paths and errno names; show the plain sentence instead.
-            val unreadable = e is java.io.FileNotFoundException || e is SecurityException ||
-                listOf("content://", "ENOENT", "EACCES", "open failed").any { it in message }
-            // A failed print / send: "did not answer" only when nothing answered; a cause with a sentence of its own (a refused
-            // access code, a missing setting) is shown as it is, below; raw text goes under Details.
-            if (e is PrinterFailure && (e.unreachable || hasRawNetworkText(message))) {
-                update { it.copy(chrome = it.chrome.copy(error = str(if (e.unreachable) R.string.printer_no_answer else R.string.printer_send_failed),
-                    errorHint = if (e.unreachable) str(R.string.printer_no_answer_hint) else null, errorDetails = message)) }
-                return@launch
-            }
-            update { it.copy(chrome = it.chrome.copy(error = when {
-                e is app.orcaandroid.net.ArchiveTooLargeException -> str(R.string.archive_too_large)
-                unreadable -> str(R.string.file_unreadable)
-                else -> message
-            })) }
+            showError(errorText(e))
         } catch (e: OutOfMemoryError) {
             // A big model or archive: the import / mesh work that ran out of heap is abandoned, the app stays up.
             if (cancelled) return@launch
@@ -312,6 +302,25 @@ class Store(val app: Application, val scope: CoroutineScope) {
             if (busy != null) update { it.copy(chrome = it.chrome.copy(busy = null, busyCancel = null)) }
         }
     }
+
+    /** The sentence the user gets for [e]. */
+    fun errorText(e: Exception): ErrorText {
+        val message = e.message ?: e.toString()
+        // System file errors carry content:// URIs, cache paths and errno names; show the plain sentence instead.
+        val unreadable = e is java.io.FileNotFoundException || e is SecurityException ||
+            listOf("content://", "ENOENT", "EACCES", "open failed").any { it in message }
+        return when {
+            // A failed print / send: "did not answer" only when nothing answered; a cause with a sentence of its own (a refused
+            // access code, a missing setting) is shown as it is, below; raw text goes under Details.
+            e is PrinterFailure && e.unreachable -> ErrorText(str(R.string.printer_no_answer), str(R.string.printer_no_answer_hint), message)
+            e is PrinterFailure && hasRawNetworkText(message) -> ErrorText(str(R.string.printer_send_failed), details = message)
+            e is app.orcaandroid.net.ArchiveTooLargeException -> ErrorText(str(R.string.archive_too_large))
+            unreadable -> ErrorText(str(R.string.file_unreadable))
+            else -> ErrorText(message)
+        }
+    }
+
+    fun showError(e: ErrorText) = update { it.copy(chrome = it.chrome.copy(error = e.error, errorHint = e.hint, errorDetails = e.details)) }
 
     /** The plate the shape builder added by itself, while undo and redo have to treat it with the placement. */
     internal var addedPlate: AddedPlate? = null
@@ -331,7 +340,8 @@ class Store(val app: Application, val scope: CoroutineScope) {
     private fun adoptScene(scene: Scene, dirty: Boolean, commits: Int) = update { s ->
         val multi = s.workspace.multiSelection.filter { it.obj < scene.objects.size && it.instance < scene.objects[it.obj].instances.size }
         s.copy(
-            workspace = s.workspace.copy(scene = scene, activePlate = s.workspace.activePlate.coerceIn(0, (scene.plates.size - 1).coerceAtLeast(0)), selection = s.workspace.selection?.within(scene) ?: multi.singleOrNull(), multiSelection = multi.takeIf { it.size > 1 }.orEmpty(), projectDirty = s.workspace.projectDirty || dirty),
+            // samePlates is about this step alone.
+            workspace = s.workspace.copy(scene = if (scene.samePlates == null) scene else scene.copy(samePlates = null), activePlate = s.workspace.activePlate.coerceIn(0, (scene.plates.size - 1).coerceAtLeast(0)), selection = s.workspace.selection?.within(scene) ?: multi.singleOrNull(), multiSelection = multi.takeIf { it.size > 1 }.orEmpty(), projectDirty = s.workspace.projectDirty || dirty),
             // With these tools open the engine may hold mesh changes it has not committed: the edit's commit would take them along.
             slicing = (s.workspace.tool is Tool.Sculpt || s.workspace.tool is Tool.MeshEdit).let { mesh ->
                 s.slicing.forScene(s.workspace.scene, scene, if (mesh) 0 else commits, shaping = mesh || s.workspace.tool is Tool.Paint)

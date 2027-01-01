@@ -166,6 +166,8 @@ class PlateView(context: Context) : GLSurfaceView(context) {
     private var dragAnchor: Vec3? = null
     /** The lift drag's box (the gizmo box at its start), null = no lift drag; [liftMm] / [liftSnap] its live lift and snap height. */
     private var liftBox: Pair<Vec3, Vec3>? = null
+    /** Time of the last plain tap on the lift dot: a second one drops the shape to the floor. */
+    private var dotTapAt = 0L
     private var liftMm = 0f
     private var liftSnap: Float? = null
     /** The move lock button: -1 free, 0 along X only, 1 along Y only. The X / Y / Z keys during a drag override it ([keyLock]). */
@@ -299,6 +301,8 @@ class PlateView(context: Context) : GLSurfaceView(context) {
             if (mode != InteractionMode.NAVIGATE || rightButton || middleButton) return true
             // The first tap hit a badge (the view may have moved since): the second one does nothing.
             if (badgeTapTime >= e.eventTime) return true
+            // On the lift dot it drops the shape to the floor (see ACTION_UP).
+            if (onLiftDot(e.x, e.y)) return true
             // On another plate: focus that one (user, 2026-10-13); else re-frame the active plate.
             val other = renderer.plateAt(e.x, e.y)?.takeIf { it != renderer.activePlate }
             if (other != null) listener?.onPlateDoubleTap(other)
@@ -603,8 +607,11 @@ class PlateView(context: Context) : GLSurfaceView(context) {
                 if (loupeOn && event.pointerCount == 2) listener?.onMeasureFreeze(true)
                 lastFocusX = focusX(event); lastFocusY = focusY(event)
                 lastSpan = 0f
-                if (event.pointerCount == 2) twoFingerDownAt = event.eventTime
-                if (event.pointerCount == 2) twoFinger.down((event.eventTime - event.downTime).toFloat(), span(event), lastFocusX, lastFocusY)
+                // Three fingers are no two-finger tap, however short.
+                twoFingerDownAt = if (event.pointerCount == 2) event.eventTime else 0L
+                val at = (event.eventTime - event.downTime).toFloat()
+                if (event.pointerCount == 2) twoFinger.down(at, span(event), lastFocusX, lastFocusY)
+                else twoFinger.fingersChanged(at, span(event), lastFocusX, lastFocusY)
                 inputLog { "2f down n=${event.pointerCount} span=${span(event).toInt()} slop=$touchSlop after=${event.eventTime - event.downTime}ms longPressed=$longPressed moved=$moved mode=$mode" }
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -619,6 +626,7 @@ class PlateView(context: Context) : GLSurfaceView(context) {
                 lastX = event.getX(remaining); lastY = event.getY(remaining)
                 // The lifted finger still counts in this event, not in the next move: with it a 3 to 2 finger change jumps the camera.
                 lastFocusX = focusX(event, event.actionIndex); lastFocusY = focusY(event, event.actionIndex)
+                if (event.pointerCount > 2) twoFinger.fingersChanged((event.eventTime - event.downTime).toFloat(), span(event, event.actionIndex), lastFocusX, lastFocusY)
             }
             MotionEvent.ACTION_MOVE -> {
                 maxTravel = max(maxTravel, abs(event.x - downX) + abs(event.y - downY))
@@ -745,11 +753,18 @@ class PlateView(context: Context) : GLSurfaceView(context) {
                     // A push that changed nothing (refused, or back to where it was) brings no new arrow: show the current one.
                     faceD = faceArrow?.d ?: 0f
                 } else if (liftBox != null) {
-                    val dz = liftMm
+                    var dz = liftMm
+                    var drop = false
+                    if (!moved && !liftFromDrag) {
+                        val floor = liftBox!!.first.z
+                        val again = event.eventTime - dotTapAt <= ViewConfiguration.getDoubleTapTimeout()
+                        if (again && floor != 0f) { dz = -floor; drop = true }
+                        dotTapAt = if (again) 0L else event.eventTime
+                    }
                     liftBox = null; liftFromDrag = false
                     queueEvent { renderer.liftGrab = false; renderer.axisGuide = null }
                     // As for a move, the listener clears the live offset once the lifted mesh is drawn.
-                    if (moved && dz != 0f) listener?.onLifted(dz) else queueEvent { renderer.dragOffset = floatArrayOf(0f, 0f, 0f) }
+                    if ((moved || drop) && dz != 0f) listener?.onLifted(dz) else queueEvent { renderer.dragOffset = floatArrayOf(0f, 0f, 0f) }
                 } else if (dragging) {
                     val o = dragOffsetAt(event.x, event.y, event.metaState and KeyEvent.META_SHIFT_ON != 0, event.metaState and KeyEvent.META_CTRL_ON != 0)
                     clearDragGuides()
@@ -947,12 +962,18 @@ class PlateView(context: Context) : GLSurfaceView(context) {
         return kotlin.math.round(raw * mm / step) * step / mm
     }
 
-    /** In [liftMode], a touch within 24 dp of the lift dot ([ZRail.handle]) starts a lift drag. */
-    private fun startLift(x: Float, y: Float): Boolean {
+    /** In [liftMode]: within 24 dp of the lift dot ([ZRail.handle])? */
+    private fun onLiftDot(x: Float, y: Float): Boolean {
         if (!liftMode) return false
         val box = gizmoBox() ?: return false
         val (px, py) = camera.project(ZRail.handle(box.first, box.second)) ?: return false
-        if (kotlin.math.hypot(px - x, py - y) > 24 * resources.displayMetrics.density) return false
+        return kotlin.math.hypot(px - x, py - y) <= 24 * resources.displayMetrics.density
+    }
+
+    /** A touch on the lift dot starts a lift drag. */
+    private fun startLift(x: Float, y: Float): Boolean {
+        if (!onLiftDot(x, y)) return false
+        val box = gizmoBox() ?: return false
         liftBox = box; liftMm = 0f; liftSnap = null
         queueEvent { renderer.liftGrab = true }
         return true
@@ -1256,8 +1277,11 @@ class PlateView(context: Context) : GLSurfaceView(context) {
         camera.zoomAt(((current + pad) / (previous + pad)).pow(pinchSpeed), x, y)
     }
 
-    private fun span(e: MotionEvent) = kotlin.math.hypot(e.getX(1) - e.getX(0), e.getY(1) - e.getY(0))
-
+    /** Gap of the first two fingers, without the lifting one [skip] (the next move counts them that way). */
+    private fun span(e: MotionEvent, skip: Int = -1): Float {
+        val (a, b) = (0 until e.pointerCount).filter { it != skip }
+        return kotlin.math.hypot(e.getX(b) - e.getX(a), e.getY(b) - e.getY(a))
+    }
 
 }
 

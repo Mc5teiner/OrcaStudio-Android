@@ -634,7 +634,8 @@ fun Viewport(state: UiState, vm: AppViewModel, onView: (PlateView) -> Unit, modi
         LaunchedEffect(pushPick, editSel) { while (true) androidx.compose.runtime.withFrameNanos { frame.longValue = it } }
         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
         val labelStyle = MaterialTheme.typography.labelLarge.copy(color = Color.White)
-        val color = scheme.primary
+        // White on a dark edge: the theme colour was lost on a model in a filament of that colour (orange on orange, r735).
+        val color = Color.White
         val typedMm by vm.scene.meshEditReading.collectAsState()
         typedMm?.takeIf { editSel != null }?.let { mm ->
             frame.longValue
@@ -654,8 +655,8 @@ fun Viewport(state: UiState, vm: AppViewModel, onView: (PlateView) -> Unit, modi
             fun seg(p: Vec3, q: Vec3) {
                 val a = at(p) ?: return
                 val b = at(q) ?: return
-                drawLine(Color.Black.copy(alpha = 0.5f), a, b, 5f)
-                drawLine(color, a, b, 2.5f)
+                drawLine(Color.Black.copy(alpha = 0.6f), a, b, 3.5f.dp.toPx())
+                drawLine(color, a, b, 1.5f.dp.toPx())
             }
             pushPick?.outline?.forEach { loop -> for (i in loop.indices) seg(loop[i], loop[(i + 1) % loop.size]) }
             editSel?.let { e ->
@@ -673,11 +674,12 @@ fun Viewport(state: UiState, vm: AppViewModel, onView: (PlateView) -> Unit, modi
             val dir = (tip - base) / (tip - base).getDistance()
             val side = androidx.compose.ui.geometry.Offset(-dir.y, dir.x)
             val head = 10.dp.toPx()
-            for ((w, c) in listOf(6f to Color.Black.copy(alpha = 0.5f), 3f to color)) {
+            for ((w, c) in listOf(4.dp.toPx() to Color.Black.copy(alpha = 0.6f), 2.dp.toPx() to color)) {
                 drawLine(c, base, tip, w)
                 drawLine(c, tip, tip - dir * head + side * head * 0.6f, w)
                 drawLine(c, tip, tip - dir * head - side * head * 0.6f, w)
             }
+            drawCircle(Color.Black.copy(alpha = 0.6f), 5.dp.toPx(), base)
             drawCircle(color, 4.dp.toPx(), base)
             // A typed Move shows its own label (below, a node of its own).
             if (typedMm != null) return@Canvas
@@ -834,7 +836,9 @@ fun Viewport(state: UiState, vm: AppViewModel, onView: (PlateView) -> Unit, modi
     val badges = if (showPreview) emptyList()
         else listOfNotNull(PlateBadge.DELETE.takeIf { scene.plates.size > 1 }, PlateBadge.ARRANGE, PlateBadge.MENU)
     LaunchedEffect(v, atlas, badges) { v.onGl { setBadges(atlas, badges) } }
-    LaunchedEffect(v, setup?.bed, setup?.bedExclude, scene.nozzleUnreached, scene.plates.map { it.originX to it.originY }) {
+    // Clumping detection (a print setting) makes the printer's probe area a keep-out, as on the desktop (Plater::get_enable_wrapping_detection).
+    val wrapping = setup?.wrappingExclude?.takeIf { state.device.value(PresetType.PRINT, "enable_wrapping_detection") == "1" } ?: FloatArray(0)
+    LaunchedEffect(v, setup?.bed, setup?.bedExclude, wrapping.contentHashCode(), scene.nozzleUnreached, scene.plates.map { it.originX to it.originY }) {
         val bed = setup?.bed ?: return@LaunchedEffect
         val origins = scene.plates.map { it.originX to it.originY }
         // A camera kept from before the printer changed on another tab aims at the old bed: frame the new one.
@@ -842,7 +846,7 @@ fun Viewport(state: UiState, vm: AppViewModel, onView: (PlateView) -> Unit, modi
         savedBed = bed
         v.onGl {
             val first = plateOriginsCount == 0
-            setBed(bed, origins, setup.bedExclude, scene.nozzleUnreached)
+            setBed(bed, origins, setup.bedExclude, scene.nozzleUnreached, wrapping)
             plateOriginsCount = origins.size
             if (first && (!restored || otherBed)) frame(state.workspace.activePlate)
         }

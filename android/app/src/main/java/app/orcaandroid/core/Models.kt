@@ -65,7 +65,12 @@ data class PrinterSetup(
     val defaultBedType: String,
     /** bed_exclude_area as x0,y0,x1,y1,... (one polygon, even-odd); empty when the printer has none. */
     val bedExclude: FloatArray = FloatArray(0),
+    /** wrapping_exclude_area (clumping detection probe area) as x0,y0,x1,y1,...; a keep-out only while the print's clumping detection is on. */
+    val wrappingExclude: FloatArray = FloatArray(0),
 )
+
+/** The printer's outlines with its unsaved edits, as in [PrinterSetup]; [changed]: the edits sent last changed the bed, so the scene is outdated. */
+class BedShape(val bed: FloatArray, val exclude: FloatArray, val wrappingExclude: FloatArray, val changed: Boolean)
 
 /** Definition of one config option (libslic3r ConfigOptionDef). */
 data class OptionDef(
@@ -203,6 +208,11 @@ data class Scene(
      * nozzle reaches the whole bed. Lists, not arrays, so that an unchanged scene compares equal.
      */
     val nozzleUnreached: List<List<List<Float>>> = emptyList(),
+    /**
+     * Only in what an undo or redo returns, null in any other scene: the plates on which the step left everything alone that
+     * a scene does not show (meshes, paint, layer heights, brim ears).
+     */
+    val samePlates: Set<Int>? = null,
 ) {
     val isEmpty get() = objects.isEmpty()
     fun objectsOn(plate: Int) = objects.filter { o -> o.instances.any { it.plate == plate } }
@@ -282,6 +292,8 @@ data class SliceResult(
      * Re-slicing replaces the whole result, which discards the old count with it.
      */
     val toolChanges: GcodeToolChanges.Result? = null,
+    /** Those of the [warnings] found in the finished G-code (off the plate, path conflicts): it must not be printed. */
+    val blockers: List<String> = emptyList(),
 )
 
 /**
